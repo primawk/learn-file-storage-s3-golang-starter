@@ -1,10 +1,16 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/bootdotdev/learn-file-storage-s3-golang-starter/internal/auth"
 	"github.com/google/uuid"
@@ -46,9 +52,22 @@ func (cfg *apiConfig) handlerUploadThumbnail(w http.ResponseWriter, r *http.Requ
 
 	mediaType := header.Header.Get("Content-Type")
 
-	data, err := io.ReadAll(file)
+	parsedType, _, err := mime.ParseMediaType(mediaType)
 	if err != nil {
-		respondWithError(w, http.StatusBadRequest, "Unable read file from the form file", err)
+		respondWithError(w, http.StatusBadRequest, "Unable to retrieve media type", err)
+		return
+	}
+
+	// For "image/png", strings.SplitAfterN gives ["image/", "png"]
+	parts := strings.Split(parsedType, "/")
+	if len(parts) != 2 || parts[1] == "" {
+		respondWithError(w, http.StatusBadRequest, "unsupported media type", errors.New(parsedType))
+		return
+	}
+	ext := parts[1] // "png"
+
+	if ext != "png" && ext != "jpeg" {
+		respondWithError(w, http.StatusBadRequest, "unsupported media type", errors.New(ext))
 		return
 	}
 
@@ -59,8 +78,27 @@ func (cfg *apiConfig) handlerUploadThumbnail(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	strEncoded := base64.StdEncoding.EncodeToString(data)
-	dataUrl := fmt.Sprintf("data:%s;base64,%s", mediaType, strEncoded)
+	raw := make([]byte, 32)
+
+	rand.Read(raw)
+
+	encoded := base64.RawURLEncoding.EncodeToString(raw)
+
+	filePath := filepath.Join(cfg.assetsRoot, encoded+"."+ext)
+
+	f, err := os.Create(filePath)
+
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Unable to create file", err)
+		return
+	}
+
+	if _, err := io.Copy(f, file); err != nil {
+		respondWithError(w, http.StatusBadRequest, "Unable to copy file", err)
+		return
+	}
+
+	dataUrl := fmt.Sprintf("http://localhost:%s/assets/%s.%s", cfg.port, encoded, ext)
 
 	videoMetadata.ThumbnailURL = &dataUrl
 
