@@ -125,17 +125,32 @@ func (cfg *apiConfig) handlerUploadVideo(w http.ResponseWriter, r *http.Request)
 		prefix = "other"
 	}
 
+	processedPath, err := processVideoForFastStart(tempFile.Name())
+
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "error processing the video", err)
+		return
+	}
+	defer os.Remove(processedPath)
+
+	processedFile, err := os.Open(processedPath)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "error opening processed video", err)
+		return
+	}
+	defer processedFile.Close()
+
 	if _, err := cfg.s3Client.PutObject(r.Context(), &s3.PutObjectInput{
 		Bucket:      &cfg.s3Bucket,
 		Key:         aws.String(prefix + "/" + encoded + "." + ext),
-		Body:        tempFile,
+		Body:        processedFile,
 		ContentType: aws.String(parsedType),
 	}); err != nil {
 		respondWithError(w, http.StatusBadRequest, "error put object into S3", err)
 		return
 	}
 
-	videoUrl := fmt.Sprintf("https://%s.s3.%s.amazonaws.com/%s", cfg.s3Bucket, cfg.s3Region, prefix+"/"+encoded+"."+ext)
+	videoUrl := cfg.s3CfDistribution + "/" + prefix + "/" + encoded + "." + ext
 
 	videoMetadata.VideoURL = &videoUrl
 
